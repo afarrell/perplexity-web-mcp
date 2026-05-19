@@ -523,42 +523,35 @@ def _detect_tool(client_id: str) -> bool:
         return False
 
 
+def _is_claude_code_configured() -> bool:
+    """Check Claude Code config files without spawning MCP servers."""
+    for path in (Path.home() / ".claude.json", Path.home() / ".mcp.json"):
+        config = _read_json_config(path)
+        if _is_configured(config, MCP_SERVER_KEY):
+            return True
+    return False
+
+
+def _is_codex_configured() -> bool:
+    """Check Codex config without spawning MCP servers or printing secrets."""
+    toml_path = _codex_config_path() / "config.toml"
+    if not toml_path.exists():
+        return False
+    try:
+        config = tomllib.loads(toml_path.read_text())
+        mcp = config.get("mcp_servers", {})
+        return MCP_SERVER_KEY in mcp or "perplexity-web-mcp" in mcp
+    except Exception:
+        return False
+
+
 def _is_already_configured(client_id: str) -> bool:
     """Check if MCP is already configured for a client."""
     try:
         if client_id == "claude-code":
-            claude_cmd = shutil.which("claude")
-            if claude_cmd:
-                result = subprocess.run(
-                    [claude_cmd, "mcp", "list"],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                )
-                return MCP_SERVER_KEY in result.stdout.lower()
-            return False
+            return _is_claude_code_configured()
         elif client_id == "codex":
-            codex_cmd = shutil.which("codex")
-            if codex_cmd:
-                try:
-                    result = subprocess.run(
-                        [codex_cmd, "mcp", "list"],
-                        capture_output=True,
-                        text=True,
-                        timeout=5,
-                    )
-                    return MCP_SERVER_KEY in result.stdout.lower()
-                except Exception:
-                    pass
-            toml_path = _codex_config_path() / "config.toml"
-            if toml_path.exists():
-                try:
-                    config = tomllib.loads(toml_path.read_text())
-                    mcp = config.get("mcp_servers", {})
-                    return MCP_SERVER_KEY in mcp or "perplexity-web-mcp" in mcp
-                except Exception:
-                    pass
-            return False
+            return _is_codex_configured()
         elif client_id == "opencode":
             config = _read_json_config(_opencode_config_path())
             return MCP_SERVER_KEY in config.get("mcp", {})
@@ -848,48 +841,14 @@ def setup_list():
         config_path_str = ""
 
         if client_id == "claude-code":
-            claude_cmd = shutil.which("claude")
-            if claude_cmd:
-                try:
-                    result = subprocess.run(
-                        [claude_cmd, "mcp", "list"],
-                        capture_output=True,
-                        text=True,
-                        timeout=5,
-                    )
-                    if MCP_SERVER_KEY in result.stdout.lower():
-                        status = "[green]✓[/green]"
-                except (subprocess.TimeoutExpired, OSError):
-                    status = "[dim]?[/dim]"
-                config_path_str = "claude mcp list"
-            else:
-                config_path_str = "not installed"
+            if _is_claude_code_configured():
+                status = "[green]✓[/green]"
+            config_path_str = "~/.claude.json, ~/.mcp.json"
         elif client_id == "codex":
-            codex_cmd = shutil.which("codex")
-            if codex_cmd:
-                try:
-                    result = subprocess.run(
-                        [codex_cmd, "mcp", "list"],
-                        capture_output=True,
-                        text=True,
-                        timeout=5,
-                    )
-                    if MCP_SERVER_KEY in result.stdout.lower():
-                        status = "[green]✓[/green]"
-                except (subprocess.TimeoutExpired, OSError):
-                    status = "[dim]?[/dim]"
-                config_path_str = "codex mcp list"
-            else:
-                toml_path = _codex_config_path() / "config.toml"
-                if toml_path.exists():
-                    try:
-                        config = tomllib.loads(toml_path.read_text())
-                        mcp = config.get("mcp_servers", {})
-                        if MCP_SERVER_KEY in mcp or "perplexity-web-mcp" in mcp:
-                            status = "[green]✓[/green]"
-                    except Exception:
-                        pass
-                config_path_str = str(toml_path).replace(str(Path.home()), "~")
+            if _is_codex_configured():
+                status = "[green]✓[/green]"
+            toml_path = _codex_config_path() / "config.toml"
+            config_path_str = str(toml_path).replace(str(Path.home()), "~")
         elif client_id == "opencode":
             oc_path = _opencode_config_path()
             oc_config = _read_json_config(oc_path)

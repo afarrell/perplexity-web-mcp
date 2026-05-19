@@ -17,6 +17,7 @@ from perplexity_web_mcp.cli.setup import (
     CLIENT_REGISTRY,
     MCP_SERVER_KEY,
     _add_mcp_server,
+    _is_already_configured,
     _is_configured,
     _read_json_config,
     _remove_mcp_server,
@@ -313,6 +314,30 @@ class TestDetectTool:
 
 class TestIsAlreadyConfigured:
     """Test configuration status check."""
+
+    @patch("perplexity_web_mcp.cli.setup.subprocess.run")
+    @patch("perplexity_web_mcp.cli.setup.Path.home")
+    def test_claude_code_reads_config_without_spawning_mcp(
+        self, mock_home: MagicMock, mock_run: MagicMock, tmp_path: Path
+    ) -> None:
+        mock_home.return_value = tmp_path
+        (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": {MCP_SERVER_KEY: {}}}))
+
+        assert _is_already_configured("claude-code") is True
+        mock_run.assert_not_called()
+
+    @patch("perplexity_web_mcp.cli.setup.subprocess.run")
+    @patch("perplexity_web_mcp.cli.setup._codex_config_path")
+    def test_codex_reads_toml_without_spawning_mcp(
+        self, mock_path: MagicMock, mock_run: MagicMock, tmp_path: Path
+    ) -> None:
+        codex_dir = tmp_path / ".codex"
+        codex_dir.mkdir()
+        (codex_dir / "config.toml").write_text('[mcp_servers.perplexity]\ncommand = "pwm-mcp"\n')
+        mock_path.return_value = codex_dir
+
+        assert _is_already_configured("codex") is True
+        mock_run.assert_not_called()
 
     @patch("perplexity_web_mcp.cli.setup._codex_config_path")
     def test_codex_not_configured_without_binary_or_toml(self, mock_path: MagicMock) -> None:
