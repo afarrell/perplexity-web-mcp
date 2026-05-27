@@ -174,9 +174,16 @@ class TestCmdUsage:
         assert code == 1
         assert "NOT AUTHENTICATED" in capsys.readouterr().out
 
+    @patch("perplexity_web_mcp.cli.auth.get_user_info", return_value=MagicMock(tier_display="Pro ($20/mo)"))
     @patch("perplexity_web_mcp.cli.main.get_limit_cache")
     @patch("perplexity_web_mcp.cli.main.load_token", return_value="valid-token")
-    def test_with_limits(self, mock_token: MagicMock, mock_cache_fn: MagicMock, capsys: pytest.CaptureFixture) -> None:
+    def test_with_limits(
+        self,
+        mock_token: MagicMock,
+        mock_cache_fn: MagicMock,
+        mock_user_info: MagicMock,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
         from perplexity_web_mcp.rate_limits import RateLimits
 
         mock_cache = MagicMock()
@@ -190,6 +197,19 @@ class TestCmdUsage:
         out = capsys.readouterr().out
         assert "Rate Limits" in out
         assert "100" in out
+
+    @patch("perplexity_web_mcp.cli.auth.get_user_info", return_value=None)
+    @patch("perplexity_web_mcp.cli.main.load_token", return_value="stale-token")
+    def test_expired_token_reports_logged_out_not_quota(
+        self, mock_token: MagicMock, mock_user_info: MagicMock, capsys: pytest.CaptureFixture
+    ) -> None:
+        # A stale cookie 401s on /api/user (get_user_info -> None). usage must
+        # report a logged-out account, NOT fall through to a misleading "0 quota".
+        code = _cmd_usage([])
+        assert code == 1
+        out = capsys.readouterr().out
+        assert "TOKEN EXPIRED" in out
+        assert "NOT a quota issue" in out
 
 
 # ============================================================================

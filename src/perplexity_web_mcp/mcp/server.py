@@ -362,6 +362,24 @@ def pplx_usage(refresh: bool = False) -> str:
     if not token:
         return "NOT AUTHENTICATED\n\nNo session token found. Authenticate first with pplx_auth_request_code."
 
+    # Probe /api/user first: it 401s on a stale/expired cookie, whereas the
+    # rate-limit and settings endpoints silently return free-tier zero defaults
+    # on a rejected cookie. Without this check, an expired session looks like
+    # quota exhaustion ("0 remaining") instead of a logged-out account.
+    from perplexity_web_mcp.cli.auth import get_user_info
+
+    user_info = get_user_info(token)
+    if user_info is None:
+        return (
+            "TOKEN EXPIRED (account is logged out)\n\n"
+            "A stored session token exists but Perplexity rejected it.\n"
+            "This is NOT a quota issue — the account is signed out.\n\n"
+            "Re-authenticate:\n"
+            "1. Call pplx_auth_request_code with your Perplexity email\n"
+            "2. Check email for 6-digit verification code\n"
+            "3. Call pplx_auth_complete with email and code"
+        )
+
     cache = get_limit_cache()
     if cache is None:
         return "ERROR: Could not initialize limit cache."
@@ -369,14 +387,41 @@ def pplx_usage(refresh: bool = False) -> str:
     parts: list[str] = []
 
     limits = cache.get_rate_limits(force_refresh=refresh)
+    settings = cache.get_user_settings(force_refresh=refresh)
+
+    # Secondary safeguard: /api/user authenticated, but the quota endpoints
+    # returned subscription='none' with every counter at zero while the account
+    # is a paid tier. These are the unauthenticated free-tier defaults shown
+    # when the cookie is partially rejected, NOT real quota exhaustion.
+    if (
+        settings is not None
+        and settings.subscription_status == "none"
+        and limits is not None
+        and limits.remaining_pro == 0
+        and limits.remaining_research == 0
+        and limits.remaining_labs == 0
+        and limits.remaining_agentic_research == 0
+        and user_info.tier_display not in ("Free", "Unknown")
+    ):
+        return (
+            "TOKEN PARTIALLY REJECTED (quota endpoints returned unauthenticated defaults)\n\n"
+            f"/api/user authenticated as {user_info.email} ({user_info.tier_display}), but the "
+            "rate-limit and settings endpoints returned subscription='none' with every counter "
+            "at zero — these are free-tier defaults shown when the cookie is rejected, NOT real "
+            "quota exhaustion.\n\n"
+            "Re-authenticate:\n"
+            "1. Call pplx_auth_request_code with your Perplexity email\n"
+            "2. Check email for 6-digit verification code\n"
+            "3. Call pplx_auth_complete with email and code"
+        )
+
     if limits:
         parts.append("RATE LIMITS (remaining queries)")
         parts.append("=" * 40)
         parts.append(limits.format_summary())
     else:
-        parts.append("WARNING: Could not fetch rate limits (network error or token issue).")
+        parts.append("WARNING: Could not fetch rate limits (transient endpoint error — auth is OK).")
 
-    settings = cache.get_user_settings(force_refresh=refresh)
     if settings:
         parts.append("")
         parts.append("ACCOUNT INFO")

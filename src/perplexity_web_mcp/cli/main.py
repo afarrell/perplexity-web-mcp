@@ -424,9 +424,55 @@ def _cmd_usage_impl(refresh):
         )
         return 1
 
+    # Probe /api/user first: it 401s on a stale/expired cookie. The rate-limit
+    # and settings endpoints silently return free-tier zero defaults on a
+    # rejected cookie, which otherwise looks like quota exhaustion.
+    from perplexity_web_mcp.cli.auth import get_user_info
+
+    user_info = get_user_info(token)
+    if user_info is None:
+        console.print(
+            Panel(
+                "[bold red]TOKEN EXPIRED (account is logged out)[/]\n\n"
+                "A stored session token exists but Perplexity rejected it.\n"
+                "This is NOT a quota issue — the account is signed out.\n\n"
+                "Re-authenticate with: [cyan]pwm login[/]",
+                title="⚠️  Re-authentication Required",
+            )
+        )
+        return 1
+
     cache = get_limit_cache()
     if cache is None:
         console.print("[red]ERROR:[/] Could not initialize limit cache.")
+        return 1
+
+    # Secondary safeguard: paid account but quota endpoints returned
+    # unauthenticated free-tier defaults → cookie partially rejected, not real
+    # quota exhaustion. Cache dedupes these probes against the real fetches below.
+    _limits_probe = cache.get_rate_limits(force_refresh=refresh)
+    _settings_probe = cache.get_user_settings(force_refresh=refresh)
+    if (
+        _settings_probe is not None
+        and _settings_probe.subscription_status == "none"
+        and _limits_probe is not None
+        and _limits_probe.remaining_pro == 0
+        and _limits_probe.remaining_research == 0
+        and _limits_probe.remaining_labs == 0
+        and _limits_probe.remaining_agentic_research == 0
+        and user_info.tier_display not in ("Free", "Unknown")
+    ):
+        console.print(
+            Panel(
+                "[bold red]TOKEN PARTIALLY REJECTED[/]\n\n"
+                f"/api/user authenticated as {user_info.email} ({user_info.tier_display}), "
+                "but the quota endpoints returned subscription='none' with every counter at "
+                "zero — free-tier defaults shown when the cookie is rejected, NOT real quota "
+                "exhaustion.\n\n"
+                "Re-authenticate with: [cyan]pwm login[/]",
+                title="⚠️  Re-authentication Required",
+            )
+        )
         return 1
 
     # ── Rate Limits ────────────────────────────────────────────────────────
