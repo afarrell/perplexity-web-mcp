@@ -46,7 +46,12 @@ git push --force-with-lease fork edv
 pipx install --force --python /opt/homebrew/bin/python3.12 .
 pkill -f pwm-mcp
 uv run pytest tests/test_cli_main.py -q       # smoke-test the CLI surface
+git checkout -- uv.lock                       # `uv run` rewrites uv.lock with reordering churn — discard it
 ```
+
+Known pre-existing failures on `edv` unrelated to our patches: 5 `tests/test_shared.py::TestAsk*`
+(stale assertions vs the multi-turn conversation-ID suffix) and 1 live `test_fetch_rate_limits_live`
+(needs a valid session). Don't chase these when validating an EdV patch.
 
 If upstream merges one of our patches, drop that commit during the rebase so divergence shrinks.
 
